@@ -11,7 +11,7 @@ from pathlib import Path
 
 from . import __version__, shell
 from .chain import SLACK, Chain, Replay
-from .paths import absolute, inside, relative
+from .paths import absolute, climbs, inside, relative
 from .trace import PYTHON
 
 TOKEN = "{{PROJECT}}"
@@ -181,7 +181,8 @@ def build(r: Replay, c: Chain, out: Path, include_data: bool = True) -> dict:
             title = "shell: " + (first if len(first) < 70 else first[:67] + "...")
         _write(out / f"expected/{i:02d}.out.txt", places.text(s.event.output))
         for p in s.trace.deletes:
-            if not inside(p, places.base) and not any(p in t for t in [command, *placed[s.n].values()]):
+            # Not places.base: that one grows to take in neighbours, and then a delete above the project looks harmless.
+            if climbs(p, r.root, [command, *placed[s.n].values()]):
                 s.trace.act("deletes files above the project folder through a relative path")
         title = KEYS.sub("(hidden)", title)
         # A folder that the step makes itself must not be there already, or a plain mkdir fails.

@@ -3,6 +3,7 @@ import time
 import pytest
 
 from jaehyeon import numbers, shell
+from jaehyeon.paths import absolute, climbs
 from jaehyeon.trace import Trace, World
 from jaehyeon.verify import DIFFERENT, MISSING, NEAR, SAME, UNKNOWN, compare_number, compare_text
 
@@ -177,3 +178,15 @@ def test_long_lines_do_not_hang():
     shell.parse("# x\n" * 50_000)
     assert time.perf_counter() - start < 10
     assert compare_text("5e9999999 a", "6e-9999999 a", 1e-6)[0] == DIFFERENT
+
+
+@pytest.mark.parametrize("root", ["C:\\Users\\me\\AppData\\Local\\Temp\\a\\study", "/home/me/deep/down/a/study"])
+def test_deletes_above_the_project_on_any_system(root):
+    base = absolute(root, "/")
+    for up in ("../x", "../../../x", "../" * 20 + "x"):
+        assert climbs(absolute(up, root), base, [f"rm -r {up}"])
+    assert not climbs(absolute("out/../x", root), base, ["rm -r out/../x"])
+    if root[1] == ":":
+        assert climbs(absolute("..\\..\\x", root), base, ["del ..\\..\\x"])
+        assert climbs(absolute("D:\\x", root), base, [])
+        assert not climbs(absolute("C:\\Users\\me\\x", root), base, ["del C:\\Users\\me\\x"])

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2 (2026-12-30)
+
+- A step that deletes files above the project folder through a relative path was not always named, and `verify` then ran it without asking. This happened when the project lies deep in the disk, as it often does on Windows. The same happened when the path led to the top folder of the disk. Now such steps are named and not run unless you allow it.
+
 ## 0.1.1 (2026-12-30)
 
 Fixes for wrong or unexplained results:

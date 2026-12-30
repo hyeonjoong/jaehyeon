@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "jaehyeon"
-version = "0.1.1"
+version = "0.1.2"
 description = "Turn the data analysis in a Claude Code session into a folder that can be run again and checked."
 readme = "README.md"
 license = "MIT"
