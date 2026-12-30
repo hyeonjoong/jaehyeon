@@ -7,6 +7,7 @@ import re
 import shlex
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from . import shell
 from .paths import absolute
@@ -50,6 +51,9 @@ class Trace:
     unclear_writes: bool = False
     not_analysed: list[str] = field(default_factory=list)
     typed: dict[str, str] = field(default_factory=dict)  # files whose whole text is in the command
+    folders: set[str] = field(default_factory=set)  # folders the step makes
+    fresh: set[str] = field(default_factory=set)  # those of them that must not exist before, as with a plain mkdir
+    entered: set[str] = field(default_factory=set)  # folders it goes into without making them
     depth: int = 0
 
     def path(self, p: str) -> str:
@@ -78,6 +82,22 @@ class Trace:
     def act(self, text: str) -> None:
         if text not in self.outside:
             self.outside.append(text)
+
+    def makes(self, p: str, fresh: bool) -> None:
+        self.folders.add(self.path(p))
+        if fresh:
+            self.fresh.add(self.path(p))
+
+    def enter(self, p: str) -> None:
+        self.cwd = self.path(p)
+        if self.cwd not in self.folders:
+            self.entered.add(self.cwd)
+
+    def into(self, source: str, target: str) -> str:
+        """Where a copy ends up: inside the target when that is a folder."""
+        p = self.path(target)
+        folder = target.endswith("/") or target in (".", "..") or p in self.folders or Path(p).is_dir()
+        return f"{target.rstrip('/')}/{source.rstrip('/').rsplit('/', 1)[-1]}" if folder else target
 
     @property
     def reads(self) -> list[str]:
@@ -113,11 +133,17 @@ class Trace:
             self.unclear_reads = self.unclear_writes = True
             return
         self.depth += 1
+        outer: list[tuple[int, str]] = []  # a cd inside ( ) or $( ) ends there
         variables: dict[str, list[str]] = {}
         for c in commands:
+            while outer and outer[-1][0] not in c.groups:
+                self.cwd = outer.pop()[1]
+            outer += [(g, self.cwd) for g in c.groups[len(outer) :]]
             for w in c.words:
                 for sub in w.subs:
+                    here = self.cwd
                     self.run_shell(sub)
+                    self.cwd = here
             self._command(c, variables)
         self.depth -= 1
 
@@ -175,9 +201,12 @@ class Trace:
         if PYTHON.search(args[0]):
             self._python(rest, stdin)
         elif name == "cd":
-            self.cwd = self.path(plain[0]) if plain and "$" not in plain[0] else self.cwd
+            if plain and "$" not in plain[0]:
+                self.enter(plain[0])
         elif name in ("bash", "sh", "zsh") and "-c" in rest and rest.index("-c") + 1 < len(rest):
+            here = self.cwd
             self.run_shell(rest[rest.index("-c") + 1])
+            self.cwd = here
         elif name in ("bash", "sh", "zsh", "source", ".") or args[0].endswith(".sh"):
             script = args[0] if args[0].endswith(".sh") else plain[0] if plain else ""
             if script.endswith("activate"):
@@ -186,20 +215,25 @@ class Trace:
                 self.add("read", script)
             text = self.text(self.path(script)) if script else stdin
             if text is not None:
+                here = self.cwd
                 self.run_shell(text)
+                if name not in ("source", "."):
+                    self.cwd = here
             else:
                 self.issue(f"the text of {script or 'a shell script'} is not known")
                 self.act("runs a shell script whose text is not known")
                 self.unclear_reads = self.unclear_writes = True
         elif name in ("cp", "mv") and len(plain) >= 2:
             *sources, target = plain
-            into = target.endswith("/") or len(sources) > 1 or target in (".", "..")
             for s in sources:
-                to = f"{target.rstrip('/')}/{s.rsplit('/', 1)[-1]}" if into else target
+                to = self.into(s, target + "/" if len(sources) > 1 else target)
                 self.add("read", s)
                 self.add("write", to)
                 if name == "mv":
                     self.add("delete", s)
+        elif name == "mkdir":
+            for p in plain:
+                self.makes(p, not any(re.fullmatch(r"-[a-z]*p[a-z]*|--parents", a) for a in rest))
         elif name == "rm":
             for p in plain:
                 if "$" in p:

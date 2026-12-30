@@ -11,7 +11,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from . import numbers
-from .build import TOKEN
+from .build import TOKEN, _hash
 
 SAME, NEAR, DIFFERENT, MISSING, UNKNOWN = "same", "different within tolerance", "different", "missing", "cannot be compared"
 ANY_NUMBER = re.compile(r"(?<![\w.])[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?")
@@ -78,6 +78,7 @@ def compare_file(old: Path, new: Path, tolerance: float) -> tuple[str, str]:
 
 def verify(folder: Path, work: Path, python: str | None, data: str | None, tolerance: float, timeout: float, allow_outside: bool = False) -> dict:
     record = load(folder)
+    edited = [f for f, sha in record.get("files", {}).items() if not (folder / f).is_file() or _hash(folder / f) != sha]
     command = [sys.executable, "-P", str(folder / "run_all.py"), "--work", str(work), "--timeout", str(timeout), "--python", python or sys.executable]
     command += (["--data", data] if data else []) + (["--allow-outside"] if allow_outside else [])
     try:
@@ -119,8 +120,6 @@ def verify(folder: Path, work: Path, python: str | None, data: str | None, toler
         elif o["expected"]:
             rows.append((o["path"], *compare_file(folder / o["expected"], new, tolerance)))
         elif o["sha256"]:
-            from .build import _hash
-
             same = _hash(new) == o["sha256"]
             rows.append((o["path"], SAME if same else DIFFERENT, "" if same else "too large to compare further"))
         else:
@@ -135,8 +134,9 @@ def verify(folder: Path, work: Path, python: str | None, data: str | None, toler
             kept = folder / "expected/files" / n["file"]
             old = kept.read_text(encoding="utf-8", errors="replace") if kept.is_file() else None
         rows.append((f"{n['text']} (in the final answer)", *compare_number(numbers.find(n["text"])[0], old, text, cut)))
+    changed = [f"{f} was {'changed' if (folder / f).is_file() else 'removed'} after this folder was made, so this is not a comparison with the session as it was." for f in edited]
     error = done.stderr.decode("utf-8", "replace").strip()
-    return {"finished": done.returncode == 0, "error": error, "results": [{"what": a, "result": b, "note": c} for a, b, c in rows], "issues": record["issues"]}
+    return {"finished": done.returncode == 0, "error": error, "results": [{"what": a, "result": b, "note": c} for a, b, c in rows], "issues": changed + record["issues"]}
 
 
 def load(folder: Path) -> dict:

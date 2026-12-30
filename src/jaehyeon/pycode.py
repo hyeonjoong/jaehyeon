@@ -43,9 +43,11 @@ def run_python(trace: Trace, code: str, file: str, argv: list[str]) -> None:
     if trace.depth > 6:
         return
     trace.depth += 1
+    here = trace.cwd  # os.chdir ends with the program
     r = Reader(trace, file, argv)
     r.module(code, "__main__")
     r.finish()
+    trace.cwd = here
     trace.depth -= 1
 
 
@@ -126,6 +128,9 @@ class Reader:
         elif isinstance(s, ast.While):
             self.ev(s.test)
             self.run(s.body)
+        elif isinstance(s, ast.Match):
+            self.ev(s.subject)
+            self.branch([], *[c.body for c in s.cases])
         elif isinstance(s, (ast.With, ast.AsyncWith)):
             for item in s.items:
                 v = self.ev(item.context_expr)
@@ -426,12 +431,19 @@ class Reader:
             return None
         if name == "os.chdir":
             if first and isinstance(first[0], str):
-                self.t.cwd = self.t.path(first[0])
+                self.t.enter(first[0])
+            return None
+        if name in ("os.mkdir", "os.makedirs") or texts and attr == "mkdir":
+            for x in (first if name.startswith("os.") else base) or []:
+                if isinstance(x, str):
+                    self.t.makes(x, named.get("exist_ok") != [True])
             return None
         # files
         if name in ("shutil.copy", "shutil.copy2", "shutil.copyfile", "shutil.move", "os.rename", "os.replace"):
             source, target = (args + [None, None])[:2]
             self.touch("read", source)
+            if source and target:
+                target = _unique(self.t.into(str(x), str(y)) for x in source for y in target)
             self.touch("write", target)
             if name in ("shutil.move", "os.rename", "os.replace"):
                 self.touch("delete", source)

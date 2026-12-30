@@ -28,6 +28,7 @@ class Command:
     stdin: str | None = None  # a here-document
     expands: bool = False  # the here-document holds $ or ` that the shell would replace
     after: str = ""  # the operator that follows
+    groups: tuple[int, ...] = ()  # the ( ) it stands in, each with its own number
 
 
 def _closing(s: str, i: int) -> int:
@@ -104,13 +105,20 @@ def _word(s: str, i: int) -> tuple[Word, int]:
 def parse(s: str) -> list[Command]:
     s = s.replace("\r\n", "\n")
     out, cur, i = [], Command(), 0
+    groups: tuple[int, ...] = ()
+    opened = 0
     pending: list[tuple[Command, str, bool, bool]] = []
 
     def close(op: str) -> None:
-        nonlocal cur
+        nonlocal cur, groups, opened
         if cur.words or cur.redirects:
-            cur.after = op
+            cur.after, cur.groups = op, groups
             out.append(cur)
+        if op == "(":
+            opened += 1
+            groups += (opened,)
+        elif op == ")":
+            groups = groups[:-1]
         cur = Command()
 
     while i < len(s):

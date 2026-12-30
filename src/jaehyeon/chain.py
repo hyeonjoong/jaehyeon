@@ -49,6 +49,7 @@ class Replay:
         self.steps: dict[int, Step] = {}
         self.notes: list[str] = []
         self.doubt: dict[str, str] = {}  # scripts that something this tool cannot follow may have changed
+        self.ended = {e.n: e.ended for e in session.events}
         self.start = min((e.started for e in session.events), default=0.0)
         self.end = max((e.ended for e in session.events), default=0.0)
         for e in session.events:
@@ -152,7 +153,25 @@ class Replay:
         self.doubt.pop(p, None)
         self.writers.setdefault(p, []).append(e.n)
 
+    def changed_outside(self, e: Event) -> None:
+        """A script saved again after its last recorded edit and before this step, for example in an editor. The text on disk is what ran."""
+        for p, v in self.files.items():
+            if not v or not v.typed:
+                continue
+            at = self.stamp(p)
+            if at is None or not self.ended[v.step] + SLACK < at < e.started:
+                continue
+            now = self.disk_text(p)
+            if now is not None and _lines(now) != _lines(v.text or ""):
+                self.files[p] = Version(v.step, now, typed=True)
+                self.doubt.pop(p, None)
+                self.notes.append(
+                    f"The file {relative(p, self.root)} was changed after step {v.step} and before step {e.n} of the session, not by a recorded edit (perhaps by a person, an editor or a formatter). "
+                    f"From then on, the text on disk was used."
+                )
+
     def shell(self, e: Event) -> None:
+        self.changed_outside(e)
         t = Trace(self.world(e), e.cwd)
         t.run_shell(str(e.input.get("command") or ""))
         s = self.steps[e.n] = Step(e, t)
@@ -193,7 +212,7 @@ class Replay:
             return None
         for n, s in self.steps.items():
             if (before is None or n < before.n) and s.trace.unclear_writes and s.event.started - 0.5 <= at <= s.event.ended + 0.5:
-                s.notes.append(f"{relative(p, self.root)} is taken to be written by step {n} because of its time stamp")
+                s.notes.append(f"the file {relative(p, self.root)} is taken to be written by step {n} because of its time stamp")
                 return Version(n, failed=s.event.failed)
         return None
 

@@ -14,6 +14,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import site
 import subprocess
 import sys
@@ -59,6 +60,24 @@ def python_commands(folder, python):
             f.write_text(f'#!/bin/sh\nexec {shlex.quote(python)} "$@"\n', encoding="utf-8")
             f.chmod(0o755)
     return str(folder)
+
+
+def run(command, code, cwd, env, limit):
+    """Run one step. When it takes too long or is interrupted, the programs it started are stopped with it."""
+    p = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=cwd, env=env, start_new_session=os.name != "nt")
+    try:
+        out, err = p.communicate(code, timeout=limit)
+    except BaseException:
+        if os.name == "nt":
+            p.kill()
+        else:
+            try:
+                os.killpg(p.pid, signal.SIGKILL)  # the group holds this step only
+            except ProcessLookupError:
+                pass
+        p.wait()
+        raise
+    return subprocess.CompletedProcess(command, p.returncode, out, err)
 
 
 def main():
@@ -115,7 +134,7 @@ def main():
             command = [python, *args]
         print(f"step {s['number']}: {s['title'].replace(TOKEN, 'PROJECT')}", flush=True)
         try:
-            done = subprocess.run(command, input=code.encode("utf-8"), cwd=cwd, env=env, capture_output=True, timeout=a.timeout)
+            done = run(command, code.encode("utf-8"), cwd, env, a.timeout)
         except subprocess.TimeoutExpired:
             stop(f"step {s['number']} was stopped after {a.timeout:g} seconds")
         (logs / f"{s['number']:02d}.out.txt").write_bytes(done.stdout)

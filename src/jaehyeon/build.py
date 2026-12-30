@@ -184,7 +184,9 @@ def build(r: Replay, c: Chain, out: Path, include_data: bool = True) -> dict:
             if not inside(p, places.base) and not any(p in t for t in [command, *placed[s.n].values()]):
                 s.trace.act("deletes files above the project folder through a relative path")
         title = KEYS.sub("(hidden)", title)
-        folders = sorted({posixpath.dirname(places.path(p)) or "." for p in s.trace.writes})
+        # A folder that the step makes itself must not be there already, or a plain mkdir fails.
+        needs = {posixpath.dirname(p) for p in s.trace.writes} | {p for p in s.trace.entered | {posixpath.dirname(d) for d in s.trace.fresh} if inside(p, places.base)}
+        folders = sorted({places.path(p) for p in needs if not any(inside(p, d) for d in s.trace.fresh)})
         record["steps"].append(
             {
                 "number": i,
@@ -219,12 +221,16 @@ def build(r: Replay, c: Chain, out: Path, include_data: bool = True) -> dict:
         if s.event.cut:
             issues.append(f"The session holds only part of what {at} printed, or none of it.")
         for p in s.trace.writes:
+            if any(k.n > s.n and inside(p, d) for k in chain for d in k.trace.deletes) and r.files.get(p) is None:
+                continue  # moved or removed again by a later step, here and in the session
             if last.get(p) != s.n:
                 expected[p] = ("", "a later step of the session replaced it")
             elif (stamp := r.stamp(p)) is None:
                 expected[p] = ("", "the file is no longer there")
             elif stamp > s.event.ended + SLACK:
                 expected[p] = ("", "the file was changed after the step that made it")
+                if not s.event.input.get("run_in_background"):
+                    issues.append(f"The file {places.path(p)} was changed after {at} made it, and no step was seen doing that. The rerun makes it again without that change.")
             else:
                 expected[p] = (p, "")
 
@@ -259,6 +265,7 @@ def build(r: Replay, c: Chain, out: Path, include_data: bool = True) -> dict:
     found = [f.relative_to(out).as_posix() for f in written if KEYS.search(f.read_text(encoding="utf-8", errors="ignore"))]
     if found:
         issues.insert(0, f"Something that looks like a password or an access key is in {', '.join(found)}. Remove it before you share this folder.")
+    record["files"] = {f.relative_to(out).as_posix(): _hash(f) for d in ("steps", "expected") for f in sorted((out / d).rglob("*")) if f.is_file()}
     record["left_out"] = [{"session_step": n, "why": why} for n, why in c.dropped.items()]
     _write(out / "jaehyeon.json", json.dumps(record, ensure_ascii=False, indent=1) + "\n")
     shutil.copyfile(Path(__file__).with_name("run_all.py"), out / "run_all.py")
